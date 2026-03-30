@@ -1,0 +1,1141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Planner OCR Image Parsing</title>
+  <script src="https://unpkg.com/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    :root{
+      --left-col: 106px;
+      --cell-w: 79px;
+      --cell-h: 21px;
+      --top1: 33px;
+      --top2: 17px;
+      --top3: 17px;
+      --top4: 17px;
+      --border: #2b2b2b;
+      --grid-bg: #e8e8e8;
+      --head-bg: #f5f5f5;
+      --text: #000;
+      --font: Arial, Helvetica, sans-serif;
+    }
+    *{ box-sizing:border-box; }
+    html,body{
+      margin:0;
+      padding:0;
+      background:#d9d9d9;
+      font-family:var(--font);
+      color:var(--text);
+    }
+    .page{
+      width:max-content;
+      margin:6px auto;
+      padding:6px;
+      background:#d9d9d9;
+    }
+    .toolbar,.weekbar,.statusbar{
+      display:flex;
+      gap:8px;
+      flex-wrap:wrap;
+      align-items:center;
+      background:#fff;
+      border:1px solid #a9a9a9;
+      padding:7px 8px;
+      margin-bottom:8px;
+      font-size:12px;
+    }
+    .statusbar{
+      min-height:40px;
+      align-items:flex-start;
+      flex-direction:column;
+    }
+    .status-line{
+      font-size:12px;
+      white-space:pre-wrap;
+    }
+    button,input,select{
+      font:inherit;
+      padding:4px 8px;
+      height:28px;
+    }
+    textarea{
+      font:12px Arial, sans-serif;
+      padding:8px;
+      width:100%;
+      min-height:120px;
+      resize:vertical;
+    }
+    input[type="checkbox"]{
+      width:auto;
+      height:auto;
+      padding:0;
+    }
+    button{
+      border:1px solid #777;
+      background:#f3f3f3;
+      cursor:pointer;
+    }
+    button:hover{ background:#e8e8e8; }
+    .board-stack{
+      display:flex;
+      gap:12px;
+      align-items:flex-start;
+      flex-wrap:wrap;
+    }
+    .board-wrap{
+      position:relative;
+      width:max-content;
+      background:white;
+    }
+    .board{
+      display:grid;
+      grid-template-columns: var(--left-col) repeat(14, var(--cell-w));
+      grid-template-rows:
+        var(--top1)
+        var(--top2)
+        var(--top3)
+        var(--top4)
+        repeat(30, var(--cell-h));
+      background:var(--grid-bg);
+      position:relative;
+      border:1px solid var(--border);
+      width:max-content;
+    }
+    .cell{
+      border:1px solid var(--border);
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      background:var(--grid-bg);
+      font-weight:700;
+      text-align:center;
+      padding:0 2px;
+      overflow:hidden;
+      line-height:1;
+    }
+    .month{ background:var(--head-bg); font-size:12px; }
+    .week{ background:var(--head-bg); font-size:13px; }
+    .header,.date,.shift{ background:var(--head-bg); font-size:10px; }
+    .row-label{
+      justify-content:flex-start;
+      padding-left:34px;
+      font-size:11px;
+      font-weight:700;
+    }
+    .row-green{ background:#00c44f; }
+    .row-yellow{ background:#d3cd00; }
+    .row-cyan{ background:#13dbe9; }
+    .row-olive{ background:#5f7f36; color:#fff; }
+    .row-lightgreen{ background:#9be59a; }
+    .dropzone{
+      border:1px solid var(--border);
+      background:var(--grid-bg);
+    }
+    .dropzone.drag-over{
+      outline:2px solid #ff7a00;
+      outline-offset:-2px;
+    }
+    .task-layer{
+      position:absolute;
+      inset:0;
+      display:grid;
+      grid-template-columns: var(--left-col) repeat(14, var(--cell-w));
+      grid-template-rows:
+        var(--top1)
+        var(--top2)
+        var(--top3)
+        var(--top4)
+        repeat(30, var(--cell-h));
+      pointer-events:none;
+    }
+    .task{
+      margin:1px;
+      border:1px solid #666;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      font-size:10px;
+      font-weight:700;
+      white-space:nowrap;
+      overflow:hidden;
+      text-overflow:ellipsis;
+      line-height:1;
+      padding:0 3px;
+      cursor:grab;
+      pointer-events:auto;
+      z-index:5;
+    }
+    .task.linked-tram{
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,.45);
+    }
+    .yellow{ background:#d8d200; color:#000; }
+    .green{ background:#00c853; color:#000; }
+    .cyan{ background:#16dce9; color:#000; }
+    .olive{ background:#5d7f35; color:#fff; }
+    .lightgreen{ background:#9ce89b; color:#000; }
+    .side-panel{
+      width:360px;
+      display:flex;
+      flex-direction:column;
+      gap:12px;
+    }
+    .ref-wrap, .ocr-wrap{
+      background:#fff;
+      border:1px solid #aaa;
+      padding:8px;
+    }
+    .ref-wrap h4, .ocr-wrap h4{
+      margin:0 0 8px 0;
+      font-size:12px;
+    }
+    .ref-image{
+      display:block;
+      max-width:100%;
+      border:1px solid #ccc;
+    }
+    .small{
+      font-size:11px;
+      color:#555;
+    }
+    dialog{
+      border:1px solid #999;
+      padding:0;
+      width:570px;
+      max-width:calc(100% - 20px);
+    }
+    .dhead,.dbody,.dfoot{ padding:10px; }
+    .dhead{
+      background:#f3f3f3;
+      border-bottom:1px solid #ddd;
+      font-weight:700;
+      font-size:13px;
+    }
+    .dbody{
+      display:grid;
+      grid-template-columns:140px 1fr;
+      gap:8px;
+      align-items:center;
+      font-size:12px;
+    }
+    .dfoot{
+      border-top:1px solid #ddd;
+      display:flex;
+      justify-content:flex-end;
+      gap:8px;
+    }
+    .hidden{ display:none; }
+    @media print{
+      .toolbar,.weekbar,.statusbar,.side-panel{ display:none; }
+      html,body,.page{ background:#fff; margin:0; padding:0; }
+    }
+  </style>
+</head>
+<body>
+<div class="page">
+  <div class="toolbar">
+    <button id="addTaskBtn">Add Box</button>
+    <button id="resetWeekBtn">Reset Current Week</button>
+    <button id="duplicateWeekBtn">Duplicate Week</button>
+    <button id="deleteWeekBtn">Delete Week</button>
+    <button id="toggleRefBtn">Show/Hide Image</button>
+    <button id="printBtn">Print</button>
+    <button id="exportBtn">Export All</button>
+    <input id="importFile" type="file" accept=".json">
+    <label style="display:flex;align-items:center;gap:6px;">
+      <input id="copyLayoutOnImageImport" type="checkbox" checked>
+      Auto-copy current layout on OCR import
+    </label>
+  </div>
+
+  <div class="weekbar">
+    <label>Week</label>
+    <select id="weekSelect"></select>
+    <button id="newBlankWeekBtn">New Blank Week</button>
+    <button id="newImageWeekBtn">New Week From Image (OCR)</button>
+    <input id="weekImageInput" type="file" accept="image/*" class="hidden">
+    <label>Month</label>
+    <input id="monthInput" type="text">
+    <label>Week Title</label>
+    <input id="weekTitleInput" type="text">
+    <label>Dates</label>
+    <input id="datesInput" type="text" style="width:420px">
+  </div>
+
+  <div class="statusbar">
+    <div id="ocrStatus" class="status-line">OCR status: idle</div>
+    <div id="ocrMeta" class="status-line">No OCR results yet.</div>
+  </div>
+
+  <div class="board-stack">
+    <div class="board-wrap">
+      <div id="board" class="board"></div>
+      <div id="taskLayer" class="task-layer"></div>
+    </div>
+
+    <div class="side-panel">
+      <div id="refWrap" class="ref-wrap">
+        <h4>Reference Image</h4>
+        <img id="refImage" class="ref-image" alt="Reference week image">
+        <div id="noRefText" class="small">No image uploaded for this week.</div>
+      </div>
+
+      <div class="ocr-wrap">
+        <h4>OCR Extracted Text</h4>
+        <textarea id="ocrText" placeholder="OCR text will appear here..."></textarea>
+        <div class="small">You can inspect the OCR result here if parsing needs adjustment.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<dialog id="taskDialog">
+  <div class="dhead">Edit Box</div>
+  <div class="dbody">
+    <label>Label</label>
+    <input id="taskLabel" type="text">
+
+    <label>Row</label>
+    <select id="taskRow"></select>
+
+    <label>Start Day</label>
+    <select id="taskDay"></select>
+
+    <label>Start Shift</label>
+    <select id="taskShift">
+      <option value="DAYSHIFT">DAYSHIFT</option>
+      <option value="NIGHTSHIFT">NIGHTSHIFT</option>
+    </select>
+
+    <label>Span</label>
+    <input id="taskSpan" type="number" min="1" max="14" value="1">
+
+    <label>Colour</label>
+    <select id="taskColor">
+      <option value="yellow">Yellow</option>
+      <option value="green">Green</option>
+      <option value="cyan">Cyan</option>
+      <option value="olive">Olive</option>
+      <option value="lightgreen">Light Green</option>
+    </select>
+
+    <label>Link TRAM to</label>
+    <select id="taskLinkedTo">
+      <option value="">None</option>
+    </select>
+  </div>
+  <div class="dfoot">
+    <button id="deleteBtn">Delete</button>
+    <button id="cancelBtn">Cancel</button>
+    <button id="saveBtn">Save</button>
+  </div>
+</dialog>
+
+<script>
+const STORAGE_KEY = "planner_ocr_image_parsing_v1";
+
+const rows = [
+  { label:"EX1188", color:"row-green" },
+  { label:"EX1201", color:"row-green" },
+  { label:"EX", color:"row-green" },
+  { label:"DR1001", color:"row-yellow" },
+  { label:"DR1004", color:"row-yellow" },
+  { label:"DR1012", color:"row-yellow" },
+  { label:"DR1015", color:"row-yellow" },
+  { label:"DR1020", color:"row-yellow" },
+  { label:"DR1021", color:"row-yellow" },
+  { label:"DR1023", color:"row-yellow" },
+  { label:"DR1024", color:"row-yellow" },
+  { label:"DR1032", color:"row-yellow" },
+  { label:"DR1034", color:"row-yellow" },
+  { label:"DR1035", color:"row-yellow" },
+  { label:"DR1047", color:"row-yellow" },
+  { label:"DR1048", color:"row-yellow" },
+  { label:"DR1050", color:"row-yellow" },
+  { label:"DR1051", color:"row-yellow" },
+  { label:"WZ1006", color:"row-cyan" },
+  { label:"DZ1028", color:"row-cyan" },
+  { label:"DZ1043", color:"row-cyan" },
+  { label:"DZ1046", color:"row-cyan" },
+  { label:"DZ1049", color:"row-cyan" },
+  { label:"WL2275", color:"row-olive" },
+  { label:"WL2283", color:"row-olive" },
+  { label:"WL2145", color:"row-lightgreen" },
+  { label:"WL2169", color:"row-lightgreen" },
+  { label:"WL2220", color:"row-lightgreen" },
+  { label:"WL2251", color:"row-lightgreen" },
+  { label:"WL2257", color:"row-lightgreen" }
+];
+
+const dayNames = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+const monthNames = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+
+function slotFromDayShift(day, shift){
+  const normalized =
+    shift === "DRS" ? "DAYSHIFT" :
+    shift === "NRS" ? "NIGHTSHIFT" :
+    shift;
+  return day * 2 + (normalized === "NIGHTSHIFT" ? 1 : 0);
+}
+
+function dayShiftFromSlot(slot){
+  return {
+    day: Math.floor(slot / 2),
+    shift: slot % 2 === 0 ? "DAYSHIFT" : "NIGHTSHIFT"
+  };
+}
+
+function clampSpan(startSlot, span){
+  const max = 14 - startSlot;
+  return Math.max(1, Math.min(Number(span) || 1, max));
+}
+
+function isTram(task){ return /tram/i.test(task.label || ""); }
+
+function defaultTasks(){
+  const t = [
+    {id:id(), label:"TRAM (1)", rowLabel:"EX1201", startSlot:1, span:1, color:"yellow", linkedTo:""},
+    {id:id(), label:"EX1201 (3)", rowLabel:"EX1201", startSlot:2, span:1, color:"green", linkedTo:""},
+    {id:id(), label:"TRAM (1)", rowLabel:"EX1188", startSlot:5, span:1, color:"yellow", linkedTo:""},
+    {id:id(), label:"EX1188 (7)", rowLabel:"EX1188", startSlot:6, span:1, color:"green", linkedTo:""},
+    {id:id(), label:"EX1152 (24)", rowLabel:"EX", startSlot:9, span:2, color:"green", linkedTo:""},
+    {id:id(), label:"EX1166 (6)", rowLabel:"EX", startSlot:13, span:1, color:"green", linkedTo:""},
+    {id:id(), label:"DR1004 (3)", rowLabel:"DR1004", startSlot:1, span:1, color:"yellow", linkedTo:""},
+    {id:id(), label:"DR1001 TRAM", rowLabel:"DR1001", startSlot:5, span:1, color:"yellow", linkedTo:""},
+    {id:id(), label:"DR1001 (24)", rowLabel:"DR1001", startSlot:6, span:2, color:"yellow", linkedTo:""},
+    {id:id(), label:"DR1001 TRAM", rowLabel:"DR1001", startSlot:8, span:1, color:"yellow", linkedTo:""},
+    {id:id(), label:"DR1012 TRAM", rowLabel:"DR1012", startSlot:8, span:1, color:"yellow", linkedTo:""},
+    {id:id(), label:"DR1012 (24)", rowLabel:"DR1012", startSlot:9, span:2, color:"yellow", linkedTo:""},
+    {id:id(), label:"DR1012 TRAM", rowLabel:"DR1012", startSlot:11, span:1, color:"yellow", linkedTo:""}
+  ];
+  autoLinkDefaultTrams(t);
+  return t;
+}
+
+function autoLinkDefaultTrams(tasks){
+  tasks.forEach(task => {
+    if(!isTram(task)) return;
+    const candidates = tasks
+      .filter(t => t.rowLabel === task.rowLabel && !isTram(t))
+      .sort((a,b) => Math.abs(a.startSlot - task.startSlot) - Math.abs(b.startSlot - task.startSlot));
+    if(candidates[0]) task.linkedTo = candidates[0].id;
+  });
+}
+
+function blankWeek(name="New Week"){
+  return {
+    id:id(),
+    name,
+    month:"March",
+    weekTitle:"WEEK",
+    dates:["","","","","","",""],
+    tasks:[],
+    refImage:"",
+    ocrText:""
+  };
+}
+
+function defaultWeek(){
+  return {
+    id:id(),
+    name:"Week 14",
+    month:"March",
+    weekTitle:"WEEK 14",
+    dates:["30/03/2026","31/03/2026","1/04/2026","2/04/2026","3/04/2026","4/04/2026","5/04/2026"],
+    tasks:defaultTasks(),
+    refImage:"",
+    ocrText:""
+  };
+}
+
+let appState = load() || {
+  currentWeekId:null,
+  showReference:true,
+  weeks:[defaultWeek()]
+};
+
+if(!appState.currentWeekId && appState.weeks.length){
+  appState.currentWeekId = appState.weeks[0].id;
+}
+
+migrateData();
+
+let draggingId = null;
+let editingId = null;
+
+const board = document.getElementById("board");
+const taskLayer = document.getElementById("taskLayer");
+const dialog = document.getElementById("taskDialog");
+const weekSelect = document.getElementById("weekSelect");
+const monthInput = document.getElementById("monthInput");
+const weekTitleInput = document.getElementById("weekTitleInput");
+const datesInput = document.getElementById("datesInput");
+const refWrap = document.getElementById("refWrap");
+const refImage = document.getElementById("refImage");
+const noRefText = document.getElementById("noRefText");
+const copyLayoutOnImageImport = document.getElementById("copyLayoutOnImageImport");
+const ocrStatus = document.getElementById("ocrStatus");
+const ocrMeta = document.getElementById("ocrMeta");
+const ocrText = document.getElementById("ocrText");
+
+function migrateData(){
+  appState.weeks.forEach(w => {
+    if(typeof w.ocrText === "undefined") w.ocrText = "";
+    w.tasks.forEach(t => {
+      if(typeof t.linkedTo === "undefined") t.linkedTo = "";
+      if(typeof t.startSlot === "undefined"){
+        const day = typeof t.day === "number" ? t.day : 0;
+        const shift =
+          t.shift === "DRS" ? "DAYSHIFT" :
+          t.shift === "NRS" ? "NIGHTSHIFT" :
+          (t.shift || "DAYSHIFT");
+        t.startSlot = slotFromDayShift(day, shift);
+        delete t.day;
+        delete t.shift;
+      }
+      if(typeof t.span === "undefined") t.span = 1;
+      t.span = clampSpan(t.startSlot, t.span);
+    });
+  });
+}
+
+function currentWeek(){
+  return appState.weeks.find(w => w.id === appState.currentWeekId);
+}
+
+function renderWeekSelect(){
+  weekSelect.innerHTML = appState.weeks.map(w =>
+    `<option value="${w.id}">${escapeHtml(w.name)}</option>`
+  ).join("");
+  weekSelect.value = appState.currentWeekId || "";
+}
+
+function renderControls(){
+  const w = currentWeek();
+  if(!w) return;
+  monthInput.value = w.month;
+  weekTitleInput.value = w.weekTitle;
+  datesInput.value = w.dates.join(",");
+  ocrText.value = w.ocrText || "";
+
+  if(!appState.showReference){
+    refWrap.style.display = "none";
+  } else {
+    refWrap.style.display = "block";
+  }
+
+  if(w.refImage){
+    refImage.src = w.refImage;
+    refImage.style.display = appState.showReference ? "block" : "none";
+    noRefText.style.display = "none";
+  } else {
+    refImage.removeAttribute("src");
+    refImage.style.display = "none";
+    noRefText.style.display = appState.showReference ? "block" : "none";
+  }
+}
+
+function render(){
+  renderWeekSelect();
+  renderControls();
+  renderBoard();
+  renderTasks();
+}
+
+function renderBoard(){
+  const w = currentWeek();
+  if(!w) return;
+
+  board.innerHTML = "";
+  taskLayer.innerHTML = "";
+
+  addCell("cell month", 1, 1, 1, 1, w.month);
+  addCell("cell week", 1, 2, 1, 14, w.weekTitle);
+  addCell("cell header", 2, 1, 1, 1, "");
+
+  for(let d=0; d<7; d++){
+    addCell("cell header", 2, 2 + d*2, 1, 2, dayNames[d]);
+  }
+
+  addCell("cell date", 3, 1, 1, 1, "");
+  for(let d=0; d<7; d++){
+    addCell("cell date", 3, 2 + d*2, 1, 2, w.dates[d] || "");
+  }
+
+  addCell("cell shift", 4, 1, 1, 1, "");
+  for(let d=0; d<7; d++){
+    addCell("cell shift", 4, 2 + d*2, 1, 1, "DAYSHIFT");
+    addCell("cell shift", 4, 3 + d*2, 1, 1, "NIGHTSHIFT");
+  }
+
+  rows.forEach((row, idx) => {
+    const gridRow = 5 + idx;
+    addCell(`cell row-label ${row.color}`, gridRow, 1, 1, 1, row.label);
+
+    for(let slot=0; slot<14; slot++){
+      const col = 2 + slot;
+      const zone = document.createElement("div");
+      zone.className = "dropzone";
+      zone.style.gridRow = gridRow;
+      zone.style.gridColumn = col;
+      zone.dataset.rowLabel = row.label;
+      zone.dataset.slot = slot;
+
+      zone.addEventListener("dragover", e => {
+        e.preventDefault();
+        zone.classList.add("drag-over");
+      });
+
+      zone.addEventListener("dragleave", ()=> zone.classList.remove("drag-over"));
+
+      zone.addEventListener("drop", e => {
+        e.preventDefault();
+        zone.classList.remove("drag-over");
+        if(!draggingId) return;
+        moveLinkedGroup(draggingId, zone.dataset.rowLabel, Number(zone.dataset.slot));
+      });
+
+      board.appendChild(zone);
+    }
+  });
+}
+
+function renderTasks(){
+  const w = currentWeek();
+  if(!w) return;
+
+  w.tasks.forEach(task => {
+    const rowIndex = rows.findIndex(r => r.label === task.rowLabel);
+    if(rowIndex === -1) return;
+
+    const el = document.createElement("div");
+    el.className = `task ${task.color}${task.linkedTo ? " linked-tram" : ""}`;
+    el.textContent = task.label;
+    el.draggable = true;
+    el.style.gridRow = 5 + rowIndex;
+    el.style.gridColumn = `${2 + task.startSlot} / span ${clampSpan(task.startSlot, task.span)}`;
+
+    el.addEventListener("dragstart", ()=> draggingId = task.id);
+    el.addEventListener("dragend", ()=> draggingId = null);
+    el.addEventListener("dblclick", ()=> openDialog(task.id));
+
+    taskLayer.appendChild(el);
+  });
+}
+
+function addCell(cls,row,col,rowSpan,colSpan,text){
+  const el = document.createElement("div");
+  el.className = cls;
+  el.style.gridRow = `${row} / span ${rowSpan}`;
+  el.style.gridColumn = `${col} / span ${colSpan}`;
+  el.textContent = text;
+  board.appendChild(el);
+}
+
+function getRootTask(task){
+  let current = task;
+  const seen = new Set();
+  while(current && current.linkedTo){
+    if(seen.has(current.id)) break;
+    seen.add(current.id);
+    const parent = currentWeek().tasks.find(t => t.id === current.linkedTo);
+    if(!parent) break;
+    current = parent;
+  }
+  return current || task;
+}
+
+function getLinkedGroupIds(taskId){
+  const w = currentWeek();
+  const task = w.tasks.find(t => t.id === taskId);
+  if(!task) return [];
+
+  const root = getRootTask(task);
+  const ids = new Set([root.id]);
+  let changed = true;
+
+  while(changed){
+    changed = false;
+    for(const t of w.tasks){
+      if(t.linkedTo && ids.has(t.linkedTo) && !ids.has(t.id)){
+        ids.add(t.id);
+        changed = true;
+      }
+    }
+  }
+
+  return [...ids];
+}
+
+function overlaps(taskA, taskB){
+  if(taskA.rowLabel !== taskB.rowLabel) return false;
+  const a1 = taskA.startSlot;
+  const a2 = taskA.startSlot + taskA.span - 1;
+  const b1 = taskB.startSlot;
+  const b2 = taskB.startSlot + taskB.span - 1;
+  return a1 <= b2 && b1 <= a2;
+}
+
+function moveLinkedGroup(taskId, newRowLabel, newStartSlot){
+  const w = currentWeek();
+  const dragged = w.tasks.find(t => t.id === taskId);
+  if(!dragged) return;
+
+  const groupIds = getLinkedGroupIds(taskId);
+  const groupTasks = w.tasks.filter(t => groupIds.includes(t.id));
+  const root = getRootTask(dragged);
+  const delta = newStartSlot - root.startSlot;
+
+  const preview = groupTasks.map(t => ({
+    ...t,
+    rowLabel:newRowLabel,
+    startSlot:Math.max(0, Math.min(13, t.startSlot + delta)),
+    span:clampSpan(Math.max(0, Math.min(13, t.startSlot + delta)), t.span)
+  }));
+
+  const otherTasks = w.tasks.filter(t => !groupIds.includes(t.id));
+  const overlapping = [];
+
+  for(const moved of preview){
+    for(const t of otherTasks){
+      if(overlaps(t, moved)) overlapping.push(t.id);
+    }
+  }
+
+  if(overlapping.length){
+    if(!confirm("This move overlaps another box. Replace overlapping box(es)?")) return;
+    const set = new Set(overlapping);
+    w.tasks = w.tasks.filter(t => !set.has(t.id));
+  }
+
+  groupTasks.forEach(t => {
+    t.rowLabel = newRowLabel;
+    t.startSlot = Math.max(0, Math.min(13, t.startSlot + delta));
+    t.span = clampSpan(t.startSlot, t.span);
+  });
+
+  save();
+  render();
+}
+
+function openDialog(id=null){
+  const w = currentWeek();
+  editingId = id;
+
+  const rowSel = document.getElementById("taskRow");
+  const daySel = document.getElementById("taskDay");
+  const linkSel = document.getElementById("taskLinkedTo");
+
+  rowSel.innerHTML = rows.map(r => `<option value="${r.label}">${r.label}</option>`).join("");
+  daySel.innerHTML = dayNames.map((d,i) => `<option value="${i}">${d}</option>`).join("");
+
+  if(id){
+    const t = w.tasks.find(x => x.id === id);
+    const ds = dayShiftFromSlot(t.startSlot);
+
+    linkSel.innerHTML = `<option value="">None</option>` + w.tasks
+      .filter(x => x.id !== t.id && !isCircularLink(t.id, x.id))
+      .map(x => `<option value="${x.id}">${escapeHtml(x.label)} - ${escapeHtml(x.rowLabel)}</option>`)
+      .join("");
+
+    document.getElementById("taskLabel").value = t.label;
+    document.getElementById("taskRow").value = t.rowLabel;
+    document.getElementById("taskDay").value = String(ds.day);
+    document.getElementById("taskShift").value = ds.shift;
+    document.getElementById("taskSpan").value = t.span;
+    document.getElementById("taskColor").value = t.color;
+    linkSel.value = t.linkedTo || "";
+    document.getElementById("deleteBtn").style.display = "inline-block";
+  } else {
+    linkSel.innerHTML = `<option value="">None</option>` + w.tasks
+      .map(x => `<option value="${x.id}">${escapeHtml(x.label)} - ${escapeHtml(x.rowLabel)}</option>`)
+      .join("");
+
+    document.getElementById("taskLabel").value = "";
+    document.getElementById("taskRow").value = rows[0].label;
+    document.getElementById("taskDay").value = "0";
+    document.getElementById("taskShift").value = "DAYSHIFT";
+    document.getElementById("taskSpan").value = 1;
+    document.getElementById("taskColor").value = "yellow";
+    linkSel.value = "";
+    document.getElementById("deleteBtn").style.display = "none";
+  }
+
+  dialog.showModal();
+}
+
+function isCircularLink(taskId, potentialParentId){
+  const w = currentWeek();
+  let current = w.tasks.find(t => t.id === potentialParentId);
+  const seen = new Set();
+
+  while(current){
+    if(current.id === taskId) return true;
+    if(!current.linkedTo || seen.has(current.id)) return false;
+    seen.add(current.id);
+    current = w.tasks.find(t => t.id === current.linkedTo);
+  }
+
+  return false;
+}
+
+function saveDialog(){
+  const w = currentWeek();
+  const day = Number(document.getElementById("taskDay").value);
+  const shift = document.getElementById("taskShift").value;
+  const startSlot = slotFromDayShift(day, shift);
+
+  const data = {
+    label: document.getElementById("taskLabel").value.trim(),
+    rowLabel: document.getElementById("taskRow").value,
+    startSlot,
+    span: clampSpan(startSlot, Number(document.getElementById("taskSpan").value)),
+    color: document.getElementById("taskColor").value,
+    linkedTo: document.getElementById("taskLinkedTo").value || ""
+  };
+
+  if(!data.label){
+    alert("Enter a label");
+    return;
+  }
+
+  if(editingId && data.linkedTo && isCircularLink(editingId, data.linkedTo)){
+    alert("Invalid TRAM link.");
+    return;
+  }
+
+  const tempTask = { id: editingId || "new", ...data };
+  const conflict = w.tasks.find(t => t.id !== editingId && overlaps(t, tempTask));
+
+  if(conflict){
+    if(!confirm("This box overlaps another box in the same row. Replace the overlapping box?")) return;
+    w.tasks = w.tasks.filter(t => t.id !== conflict.id);
+  }
+
+  if(editingId){
+    const t = w.tasks.find(x => x.id === editingId);
+    Object.assign(t, data);
+  } else {
+    w.tasks.push({ id:id(), ...data });
+  }
+
+  save();
+  render();
+  dialog.close();
+}
+
+function deleteDialogTask(){
+  const w = currentWeek();
+  if(!editingId) return;
+  w.tasks.forEach(t => { if(t.linkedTo === editingId) t.linkedTo = ""; });
+  w.tasks = w.tasks.filter(t => t.id !== editingId);
+  save();
+  render();
+  dialog.close();
+}
+
+function cloneTasksWithNewIds(tasks){
+  const clone = JSON.parse(JSON.stringify(tasks || []));
+  const idMap = {};
+  clone.forEach(t => {
+    const oldId = t.id;
+    t.id = id();
+    idMap[oldId] = t.id;
+  });
+  clone.forEach(t => {
+    t.linkedTo = t.linkedTo && idMap[t.linkedTo] ? idMap[t.linkedTo] : "";
+  });
+  return clone;
+}
+
+function normalizeDateText(s){
+  let out = s.replace(/[.\-]/g, "/").replace(/\s+/g, "");
+  const parts = out.split("/");
+  if(parts.length === 3){
+    let [d,m,y] = parts;
+    if(y.length === 2) y = "20" + y;
+    out = `${Number(d)}/${Number(m)}/${y}`;
+  }
+  return out;
+}
+
+function parseWeekDataFromText(text, fallbackName="Week from Image"){
+  const clean = text.replace(/\r/g, " ").replace(/\n/g, " ");
+  const lower = clean.toLowerCase();
+
+  let month = "March";
+  for(const m of monthNames){
+    if(lower.includes(m.toLowerCase())){
+      month = m;
+      break;
+    }
+  }
+
+  let weekTitle = "WEEK";
+  const weekMatch = clean.match(/\bweek\s*([0-9]{1,2})\b/i) || clean.match(/\bwk\s*([0-9]{1,2})\b/i);
+  if(weekMatch) weekTitle = `WEEK ${weekMatch[1]}`;
+
+  let dates = [...clean.matchAll(/\b([0-3]?\d[\/.\-][01]?\d[\/.\-](?:\d{2}|\d{4}))\b/g)].map(m => normalizeDateText(m[1]));
+
+  if(dates.length < 7){
+    const compactDates = [...clean.matchAll(/\b([0-3]?\d[\/.\-][01]?\d)\b/g)].map(m => m[1]);
+    if(compactDates.length >= 7){
+      dates = compactDates.slice(0,7).map(x => normalizeDateText(`${x}/2026`));
+    }
+  }
+
+  if(dates.length > 7) dates = dates.slice(0,7);
+  while(dates.length < 7) dates.push("");
+
+  let weekName = fallbackName;
+  if(weekTitle !== "WEEK") weekName = `${month} ${weekTitle}`;
+
+  return { month, weekTitle, dates, weekName };
+}
+
+async function createWeekFromImageOCR(file){
+  const current = currentWeek();
+  setOcrStatus("Reading image...");
+  const imageDataUrl = await fileToDataURL(file);
+
+  setOcrStatus("Running OCR... this may take a little while.");
+  setOcrMeta("Starting OCR engine...");
+
+  let text = "";
+
+  try{
+    const result = await Tesseract.recognize(file, "eng", {
+      logger: m => {
+        if(m.status) setOcrStatus(`OCR status: ${m.status}`);
+        if(typeof m.progress === "number"){
+          setOcrMeta(`Progress: ${Math.round(m.progress * 100)}%`);
+        }
+      }
+    });
+    text = result.data.text || "";
+  }catch(err){
+    console.error(err);
+    alert("OCR failed. Make sure you are online and try another clearer image.");
+    setOcrStatus("OCR status: failed");
+    setOcrMeta("OCR failed.");
+    return;
+  }
+
+  const parsed = parseWeekDataFromText(text, file.name.replace(/\.[^.]+$/, ""));
+  const newWeek = blankWeek(parsed.weekName);
+  newWeek.month = parsed.month;
+  newWeek.weekTitle = parsed.weekTitle;
+  newWeek.dates = parsed.dates;
+  newWeek.refImage = imageDataUrl;
+  newWeek.ocrText = text;
+
+  if(copyLayoutOnImageImport.checked && current){
+    newWeek.tasks = cloneTasksWithNewIds(current.tasks);
+  }
+
+  appState.weeks.push(newWeek);
+  appState.currentWeekId = newWeek.id;
+  save();
+  render();
+
+  setOcrStatus("OCR status: complete");
+  setOcrMeta(`Detected month: ${parsed.month} | title: ${parsed.weekTitle} | dates: ${parsed.dates.filter(Boolean).join(", ") || "none found"}`);
+}
+
+function fileToDataURL(file){
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function setOcrStatus(msg){ ocrStatus.textContent = msg; }
+function setOcrMeta(msg){ ocrMeta.textContent = msg; }
+
+function duplicateCurrentWeek(){
+  const w = currentWeek();
+  if(!w) return;
+
+  const clone = JSON.parse(JSON.stringify(w));
+  const idMap = {};
+  clone.id = id();
+  clone.name = w.name + " Copy";
+
+  clone.tasks.forEach(t => {
+    const old = t.id;
+    t.id = id();
+    idMap[old] = t.id;
+  });
+
+  clone.tasks.forEach(t => {
+    if(t.linkedTo && idMap[t.linkedTo]) t.linkedTo = idMap[t.linkedTo];
+  });
+
+  appState.weeks.push(clone);
+  appState.currentWeekId = clone.id;
+  save();
+  render();
+}
+
+function resetCurrentWeek(){
+  const w = currentWeek();
+  if(!w) return;
+  if(!confirm("Reset current week layout?")) return;
+
+  w.month = "March";
+  w.weekTitle = "WEEK 14";
+  w.dates = ["30/03/2026","31/03/2026","1/04/2026","2/04/2026","3/04/2026","4/04/2026","5/04/2026"];
+  w.tasks = defaultTasks();
+  w.ocrText = "";
+  save();
+  render();
+}
+
+function deleteCurrentWeek(){
+  if(appState.weeks.length <= 1){
+    alert("You must keep at least one week.");
+    return;
+  }
+
+  if(!confirm("Delete this week?")) return;
+
+  const idx = appState.weeks.findIndex(w => w.id === appState.currentWeekId);
+  appState.weeks.splice(idx, 1);
+  appState.currentWeekId = appState.weeks[Math.max(0, idx - 1)].id;
+  save();
+  render();
+}
+
+function exportAll(){
+  const blob = new Blob([JSON.stringify(appState, null, 2)], { type:"application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "planner-ocr-image-parsing.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function importAll(file){
+  const reader = new FileReader();
+  reader.onload = () => {
+    try{
+      const data = JSON.parse(reader.result);
+      if(!data.weeks || !Array.isArray(data.weeks)) throw new Error();
+      appState = data;
+      if(!appState.currentWeekId && appState.weeks.length){
+        appState.currentWeekId = appState.weeks[0].id;
+      }
+      migrateData();
+      save();
+      render();
+    }catch{
+      alert("Invalid JSON file");
+    }
+  };
+  reader.readAsText(file);
+}
+
+function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(appState)); }
+
+function load(){
+  try{ return JSON.parse(localStorage.getItem(STORAGE_KEY)); }
+  catch{ return null; }
+}
+
+function id(){ return Math.random().toString(36).slice(2,10); }
+
+function escapeHtml(s){
+  return (s || "").replace(/[&<>"']/g, m => ({
+    "&":"&amp;",
+    "<":"&lt;",
+    ">":"&gt;",
+    '"':"&quot;",
+    "'":"&#39;"
+  }[m]));
+}
+
+document.getElementById("addTaskBtn").addEventListener("click", ()=> openDialog());
+document.getElementById("resetWeekBtn").addEventListener("click", resetCurrentWeek);
+document.getElementById("duplicateWeekBtn").addEventListener("click", duplicateCurrentWeek);
+document.getElementById("deleteWeekBtn").addEventListener("click", deleteCurrentWeek);
+
+document.getElementById("toggleRefBtn").addEventListener("click", ()=>{
+  appState.showReference = !appState.showReference;
+  save();
+  render();
+});
+
+document.getElementById("printBtn").addEventListener("click", ()=> window.print());
+document.getElementById("exportBtn").addEventListener("click", exportAll);
+
+document.getElementById("importFile").addEventListener("change", e => {
+  const file = e.target.files[0];
+  if(file) importAll(file);
+  e.target.value = "";
+});
+
+document.getElementById("newBlankWeekBtn").addEventListener("click", ()=>{
+  const w = blankWeek("New Blank Week");
+  appState.weeks.push(w);
+  appState.currentWeekId = w.id;
+  save();
+  render();
+});
+
+document.getElementById("newImageWeekBtn").addEventListener("click", ()=>{
+  document.getElementById("weekImageInput").click();
+});
+
+document.getElementById("weekImageInput").addEventListener("change", async e => {
+  const file = e.target.files[0];
+  if(file) await createWeekFromImageOCR(file);
+  e.target.value = "";
+});
+
+weekSelect.addEventListener("change", ()=>{
+  appState.currentWeekId = weekSelect.value;
+  save();
+  render();
+});
+
+monthInput.addEventListener("change", ()=>{
+  const w = currentWeek();
+  w.month = monthInput.value.trim() || "March";
+  w.name = `${w.month} ${w.weekTitle}`;
+  save();
+  render();
+});
+
+weekTitleInput.addEventListener("change", ()=>{
+  const w = currentWeek();
+  w.weekTitle = weekTitleInput.value.trim() || "WEEK";
+  w.name = `${w.month} ${w.weekTitle}`;
+  save();
+  render();
+});
+
+datesInput.addEventListener("change", ()=>{
+  const w = currentWeek();
+  const parts = datesInput.value.split(",").map(x => x.trim());
+  while(parts.length < 7) parts.push("");
+  w.dates = parts.slice(0,7);
+  save();
+  render();
+});
+
+ocrText.addEventListener("change", ()=>{
+  const w = currentWeek();
+  w.ocrText = ocrText.value;
+  save();
+});
+
+document.getElementById("cancelBtn").addEventListener("click", ()=> dialog.close());
+document.getElementById("saveBtn").addEventListener("click", saveDialog);
+document.getElementById("deleteBtn").addEventListener("click", deleteDialogTask);
+
+render();
+</script>
+</body>
+</html>
